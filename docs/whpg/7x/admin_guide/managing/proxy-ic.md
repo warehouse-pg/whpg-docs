@@ -159,3 +159,53 @@ gpconfig -c  gp_interconnect_type -v proxy
 ```
 
 Reload the `postgresql.conf` file with the `gpstop -u` command. This command does not stop and restart the WarehousePG cluster.
+
+<a id="proxy_tls"></a>
+
+## Encrypting the Proxy Connections with TLS
+
+The connections between the interconnect proxies of different instances can be encrypted with TLS 1.3. The connection between a query process and the proxy of its own instance stays on the host and is not encrypted.
+
+To turn encryption on, set [whpg_interconnect_proxy_tls_enable](../../ref_guide/config_params/guc-list.md#whpg_interconnect_proxy_tls_enable) and restart the cluster.
+
+```
+gpconfig -c whpg_interconnect_proxy_tls_enable -v on
+gpstop -ar
+```
+
+The setting applies to the whole cluster. A proxy that uses TLS and a proxy that does not cannot connect to each other, so the parameter must have the same value on the coordinator, the standby coordinator and every segment instance, and all of them must be restarted together. When the values differ, the proxy that uses TLS logs the failed connection attempts with a hint to check the setting on the other instance.
+
+There are three levels of protection, depending on which of the other parameters are set.
+
+-   **Encryption only.** With only `whpg_interconnect_proxy_tls_enable` set, each proxy generates a self-signed certificate when it starts. The traffic is encrypted, but a proxy does not verify which proxy it is connected to.
+-   **A configured certificate.** Set [whpg_interconnect_proxy_tls_cert_file](../../ref_guide/config_params/guc-list.md#whpg_interconnect_proxy_tls_cert_file) and [whpg_interconnect_proxy_tls_key_file](../../ref_guide/config_params/guc-list.md#whpg_interconnect_proxy_tls_key_file) to make the proxy present a certificate of your own. The two parameters must be set together. The certificate file may contain the intermediate CA certificates after the certificate itself. The key file must not be readable by the group or by other users, and the key must not be protected by a passphrase.
+-   **Mutual verification.** In addition, set [whpg_interconnect_proxy_tls_ca_file](../../ref_guide/config_params/guc-list.md#whpg_interconnect_proxy_tls_ca_file) to a file with the CA certificates. Both ends of every connection then require a certificate that was issued by one of these CAs and refuse a proxy that cannot present one. This is the only level that keeps a host without a certificate from joining the interconnect.
+
+The files must exist on every host, at the path the parameter names. This example configures mutual verification.
+
+```
+gpconfig -c whpg_interconnect_proxy_tls_cert_file -v /etc/whpg/tls/ic-proxy.crt
+gpconfig -c whpg_interconnect_proxy_tls_key_file -v /etc/whpg/tls/ic-proxy.key
+gpconfig -c whpg_interconnect_proxy_tls_ca_file -v /etc/whpg/tls/ca.crt
+gpstop -u
+```
+
+Mutual verification checks only that the certificate was issued by one of the configured CAs. The certificate is not matched against the host name or the instance, so a certificate issued by the CA is accepted from any proxy, and no certificate revocation list is consulted. Use a CA that issues certificates for this cluster only.
+
+### Renewing Certificates
+
+The certificate, key and CA files are read again each time the configuration is reloaded with `gpstop -u`, also when the parameters still name the same paths. To renew a certificate, replace the files on every host and reload. No restart is needed. New connections use the new files, and connections that are already established stay as they are.
+
+To replace the CA without an interruption, reload in three steps:
+
+1.  Install a CA file that contains both the old and the new CA certificates.
+2.  Install the certificates and keys issued by the new CA.
+3.  Install a CA file that contains only the new CA certificate.
+
+If the files cannot be used after a reload, for example because the key does not match the certificate, the proxy logs the error and keeps using the previous ones. If they cannot be used when an instance starts, there are no previous ones to keep: the proxy of that instance logs the error and does not serve, and queries that use interconnect proxies on that instance fail with the reason. Correct the files and reload with `gpstop -u`.
+
+### Limitations
+
+-   The protocol version and the cipher suite are fixed: TLS 1.3 with `TLS_AES_256_GCM_SHA384`.
+-   Encryption runs in the proxy processes and makes them use more CPU. Query run times are not affected as long as the proxies are not the bottleneck.
+-   TLS does not make the proxy ports safe to expose outside the cluster network. Anyone who can reach a proxy port can make the proxy spend CPU on TLS handshakes. Keep the ports reachable from the cluster hosts only.
