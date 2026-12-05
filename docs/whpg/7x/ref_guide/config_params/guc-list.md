@@ -4351,6 +4351,54 @@ Shows the state of the [whpg_dispatch_topology_file](#whpg_dispatch_topology_fil
 | -------------------------- | -------- | -------------------- |
 | inactive, active, error    | inactive | read only             |
 
+<a id="whpg_interconnect_proxy_tls_ca_file"></a>
+
+## whpg_interconnect_proxy_tls_ca_file
+
+The path of a PEM file with the certificate authority (CA) certificates that the interconnect proxies use to verify each other. An empty value, the default, turns verification off.
+
+When this parameter is set, both ends of every connection between two proxies require a certificate that was issued by one of these CAs, and a proxy that cannot present one is refused. The parameter requires [whpg_interconnect_proxy_tls_cert_file](#whpg_interconnect_proxy_tls_cert_file) and [whpg_interconnect_proxy_tls_key_file](#whpg_interconnect_proxy_tls_key_file). It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the Proxy Connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
+
+| Value Range | Default | Set Classifications   |
+| ----------- | ------- | --------------------- |
+| string      |         | local, system, reload |
+
+<a id="whpg_interconnect_proxy_tls_cert_file"></a>
+
+## whpg_interconnect_proxy_tls_cert_file
+
+The path of a PEM file with the certificate that an interconnect proxy presents to the other proxies. The file may contain the intermediate CA certificates after the certificate itself. An empty value, the default, makes each proxy generate a self-signed certificate when it starts.
+
+This parameter and [whpg_interconnect_proxy_tls_key_file](#whpg_interconnect_proxy_tls_key_file) must be set together. It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the Proxy Connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
+
+| Value Range | Default | Set Classifications   |
+| ----------- | ------- | --------------------- |
+| string      |         | local, system, reload |
+
+<a id="whpg_interconnect_proxy_tls_enable"></a>
+
+## whpg_interconnect_proxy_tls_enable
+
+Specifies whether the connections between the interconnect proxies are encrypted with TLS 1.3. The connection between a query process and the proxy of its own instance is local to the host and is not encrypted.
+
+The parameter must have the same value on the coordinator, the standby coordinator and every segment instance: a proxy that uses TLS and one that does not cannot connect to each other. Change it with `gpconfig` and restart the cluster. It has an effect only when interconnect proxies are configured with [gp_interconnect_proxy_addresses](#gp_interconnect_proxy_addresses). See [Encrypting the Proxy Connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
+
+| Value Range | Default | Set Classifications     |
+| ----------- | ------- | ----------------------- |
+| Boolean     | off     | local, system, restart  |
+
+<a id="whpg_interconnect_proxy_tls_key_file"></a>
+
+## whpg_interconnect_proxy_tls_key_file
+
+The path of a PEM file with the private key of the certificate in [whpg_interconnect_proxy_tls_cert_file](#whpg_interconnect_proxy_tls_cert_file). The file must not be readable by the group or by other users, and the key must not be protected by a passphrase.
+
+This parameter and `whpg_interconnect_proxy_tls_cert_file` must be set together. It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the Proxy Connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
+
+| Value Range | Default | Set Classifications   |
+| ----------- | ------- | --------------------- |
+| string      |         | local, system, reload |
+
 <a id="work_mem"></a>
 
 ## work_mem
