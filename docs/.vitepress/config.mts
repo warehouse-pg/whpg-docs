@@ -200,6 +200,7 @@ export default defineConfig(
             items: [
               { text: "whpg-madlib", link: "/extensions/additional/madlib/" },
               { text: "whpg-pgsphere", link: "/extensions/additional/pgsphere/" },
+              { text: "whpg-q3c", link: "/extensions/additional/q3c/" },
               { text: "whpg-vector", link: "/extensions/additional/pgvector/" }
             ],
           }
