@@ -583,6 +583,10 @@ The parameters in this topic control the configuration of the WarehousePG cluste
 -   [gp_interconnect_transmit_timeout](guc-list.md#gp_interconnect_transmit_timeout)
 -   [gp_interconnect_type](guc-list.md#gp_interconnect_type)
 -   [gp_max_packet_size](guc-list.md#gp_max_packet_size)
+-   [whpg_interconnect_proxy_tls_ca_file](guc-list.md#whpg_interconnect_proxy_tls_ca_file)
+-   [whpg_interconnect_proxy_tls_cert_file](guc-list.md#whpg_interconnect_proxy_tls_cert_file)
+-   [whpg_interconnect_proxy_tls_enable](guc-list.md#whpg_interconnect_proxy_tls_enable)
+-   [whpg_interconnect_proxy_tls_key_file](guc-list.md#whpg_interconnect_proxy_tls_key_file)
 
 > **Note** WarehousePG supports only the UDPIFC (default) and TCP interconnect types.
 
