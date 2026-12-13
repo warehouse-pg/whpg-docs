@@ -13,16 +13,25 @@ whpg-q3c is available starting with WarehousePG 7.3.0.
 
 ## Installing the extension
 
-Download and install whpg-q3c from the [whpg-q3c repository](https://github.com/warehouse-pg/whpg-q3c).
+Download the source from the [whpg-q3c repository](https://github.com/warehouse-pg/whpg-q3c). Build whpg-q3c on one host that has the WarehousePG development environment, then copy the installed files to every other host in the cluster, including the standby coordinator and all segment hosts.
 
-To build from source, run the following on each host, with the WarehousePG `pg_config` on your `PATH`. You might need root privileges to write to `$GPHOME`:
+1.  On the build host, with the WarehousePG `pg_config` on your `PATH`, run:
 
-```bash
-make
-make install
-```
+    ```bash
+    make
+    make install
+    ```
 
-<!-- TODO: add how to distribute the package or build to all hosts. -->
+1.  Copy the shared library and the extension files to all other hosts, for example with `gpsync`:
+
+    ```bash
+    gpsync -f hostfile_all $GPHOME/lib/postgresql/q3c.so =:$GPHOME/lib/postgresql/
+    gpsync -f hostfile_all $GPHOME/share/postgresql/extension/q3c.control \
+        $GPHOME/share/postgresql/extension/q3c--*.sql \
+        =:$GPHOME/share/postgresql/extension/
+    ```
+
+    Here, `hostfile_all` lists every host in the cluster except the build host.
 
 ## Registering whpg-q3c
 
@@ -43,7 +52,7 @@ SELECT q3c_version();
 
 ## Upgrading whpg-q3c
 
-Install the new whpg-q3c package on every host in your cluster, then restart WarehousePG with `gpstop -ar`, or reconnect every session. Upgrading the package replaces the `q3c` library on disk, but sessions that already loaded the old library keep using it until they reconnect.
+Install the new whpg-q3c version on every host in your cluster, as described in [Installing the extension](#installing-the-extension). Then restart WarehousePG with `gpstop -ar`, or reconnect every session. Installing the new version replaces the `q3c` library on disk, but sessions that already loaded the old library keep using it until they reconnect.
 
 Then update the extension in each database where you registered it, for example:
 

@@ -32,5 +32,3 @@ No SQL objects changed between 2.0.3 and 2.0.6. See [Upgrading whpg-q3c](install
 Release date: September 28, 2026
 
 Based on [q3c](https://github.com/segasai/q3c) 2.0.3, a bug fix release that addresses potential server crashes. For earlier upstream changes, see the [q3c repository](https://github.com/segasai/q3c).
-
-<!-- TODO: confirm whether 2.0.2 or earlier whpg-q3c releases need entries. -->
