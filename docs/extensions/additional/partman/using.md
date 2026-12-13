@@ -79,16 +79,6 @@ WHERE parent_table = 'public.sales';
 
 With `retention_keep_table` set to `false`, `run_maintenance()` drops partitions outside the retention window. The default, `true`, only detaches them and keeps the underlying table.
 
-## Cleaning up the configuration of a dropped partition set
-
-If you drop a parent table with a plain `DROP TABLE`, its configuration stays in `partman.part_config` and `partman.part_config_sub`. Use `partman.config_cleanup()` to remove the configuration, and to drop the template table of the partition set, without touching the partition set itself:
-
-```sql
-SELECT partman.config_cleanup('public.sales');
-```
-
-Call `config_cleanup()` before you re-create a table with the same name. Otherwise, `create_parent()` raises an error with a hint to use `config_cleanup()`.
-
 ## Limitations
 
 whpg-partman for WarehousePG has the following limitations:
