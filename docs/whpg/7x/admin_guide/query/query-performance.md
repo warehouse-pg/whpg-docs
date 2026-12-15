@@ -9,6 +9,10 @@ WarehousePG dynamically eliminates irrelevant partitions in a table and optimall
 
     In WarehousePG, values available only when a query runs are used to dynamically prune partitions, which improves query processing speed. Enable or deactivate dynamic partition elimination by setting the server configuration parameter `gp_dynamic_partition_pruning` to `ON` or `OFF`; it is `ON` by default.
 
+-   Staged Scan, Runtime Filters, and Window Top-N
+
+    Starting with WarehousePG 7.7.0, the planner and executor reduce the data that queries read, move, and sort. See [Query Execution Optimizations](query-execution-optimizations.md).
+
 -   Memory Optimizations
 
     WarehousePG allocates memory optimally for different operators in a query and frees and re-allocates memory during the stages of processing a query.

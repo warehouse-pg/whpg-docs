@@ -3,6 +3,7 @@ title: WarehousePG 7.x release notes
 navTitle: Release notes
 description: Release notes provide information on what's new in each release of WarehousePG 7.
 navigation:
+- 7.7.0_rel_notes
 - 7.6.2_rel_notes
 - 7.6.1_rel_notes
 - 7.6.0_rel_notes
@@ -20,6 +21,7 @@ The WarehousePG documentation describes the latest version of WarehousePG 7, inc
 
 | Version                             | Release date     |
 | ----------------------------------- | ---------------- |
+| [7.7.0-WHPG](7.7.0_rel_notes.md) | 18 December 2026 |
 | [7.6.2-WHPG](7.6.2_rel_notes.md) | 18 November 2026  |
 | [7.6.1-WHPG](7.6.1_rel_notes.md) | 21 October 2026  |
 | [7.6.0-WHPG](7.6.0_rel_notes.md) | 25 September 2026 |
