@@ -9,7 +9,7 @@ navigation:
 
 ::: info Version availability
 
-whpg-partman is available starting with WarehousePG 7.3.0.
+whpg-partman is available starting with WarehousePG 7.5.0.
 :::
 
 The whpg-partman extension automates the creation, maintenance, and retention of time-based and serial ID-based partition sets in WarehousePG (WHPG). Instead of manually creating new child partitions and dropping old ones, you configure a partition set once, and whpg-partman keeps it up to date.
