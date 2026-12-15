@@ -8,7 +8,7 @@ Install whpg-partman on each host in your WarehousePG cluster, as it doesn't shi
 
 ::: info Version availability
 
-whpg-partman is available starting with WarehousePG 7.3.0.
+whpg-partman is available starting with WarehousePG 7.5.0.
 :::
 
 ## Installing the extension
@@ -18,8 +18,6 @@ Download the source from the [whpg-partman repository](https://github.com/wareho
 ```bash
 make install
 ```
-
-To skip the background worker, run `make NO_BGW=1 install` instead.
 
 ## Registering whpg-partman
 
@@ -40,15 +38,13 @@ Confirm that `pg_partman` is registered in the database, and check the installed
 
 ## Upgrading whpg-partman
 
-Install the new whpg-partman package on every host in your cluster, then update the extension in each database where you registered it:
+Install the new version of whpg-partman on every host in your cluster, then update the extension in each database where you registered it:
 
 ```sql
 ALTER EXTENSION pg_partman UPDATE;
 ```
 
-If you load the `pg_partman_bgw` background worker in `shared_preload_libraries` and the [release notes](release_notes.md) indicate changes to it, also restart WarehousePG with `gpstop -ar`.
-
-After the update, `\dx pg_partman` shows the extension version, which matches the version in the [release notes](release_notes.md). For example, 4.7.4-WHPG.1 registers as extension version `4.7.4-WHPG.1`, and the first release, 4.7.4-WHPG, registers as extension version `4.7.4`.
+After the update, `\dx pg_partman` shows the extension version. It's the same as the release name in the [release notes](release_notes.md), except for the first release, 4.7.4-WHPG, which registers as extension version `4.7.4`.
 
 ::: warning
 Don't drop and re-create the extension to upgrade it. `DROP EXTENSION` removes the `part_config`, `part_config_sub`, and `custom_time_partitions` tables, and the privileges granted on the extension's objects.

@@ -15,7 +15,7 @@ Based on [pg_partman](https://github.com/pgpartman/pg_partman) 4.7.4.
 ### Bug fixes
 
 -   Fixed child tables not inheriting the storage of their parent table. Previously, `create_parent()`, `create_partition_time()`, and `create_partition_id()` created child tables as standalone tables, so an append-optimized (row or column) parent table got heap child tables that lost its reloptions and column encodings. Child tables, the default partition, sub-parent tables, and partitions that `run_maintenance()` creates later now keep the access method, reloptions, and column encodings of the parent table. The same applies to the pg_partman template table. whpg-partman applies template reloptions to a child table only when the template and the child table have the same access method. Otherwise, it raises a notice that lists the skipped options. Heap parent tables are unaffected.
--   Fixed `partition_data_time()`, `partition_data_id()`, and `undo_partition()` failing with the error `writable CTE queries cannot be themselves writable`. WarehousePG doesn't support writable CTEs, so the functions no longer use them. `partition_data_time()` and `partition_data_id()` now move rows with `INSERT ... SELECT` followed by `DELETE`, and they still report the number of rows moved.
+-   Fixed `partition_data_time()` and `partition_data_id()` failing with the error `writable CTE queries cannot be themselves writable`. WarehousePG doesn't support writable CTEs, so the functions no longer use them. They now move rows with `INSERT ... SELECT` followed by `DELETE`, and they still report the number of rows moved.
 
 ### Upgrade considerations
 
