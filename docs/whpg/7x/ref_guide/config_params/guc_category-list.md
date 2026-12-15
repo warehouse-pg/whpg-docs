@@ -204,6 +204,10 @@ The following parameters control the types of plan operations the Postgres-based
 -   [gp_enable_preunique](guc-list.md#gp_enable_preunique)
 -   [gp_enable_relsize_collection](guc-list.md#gp_enable_relsize_collection)
 -   [gp_enable_sort_limit](guc-list.md#gp_enable_sort_limit)
+-   [whpg_enable_runtime_filter](guc-list.md#whpg_enable_runtime_filter)
+-   [whpg_enable_staged_scan](guc-list.md#whpg_enable_staged_scan)
+-   [whpg_enable_window_topn](guc-list.md#whpg_enable_window_topn)
+-   [whpg_runtime_filter_max_size](guc-list.md#whpg_runtime_filter_max_size)
 
 <a id="topic23"></a>
 
@@ -539,6 +543,7 @@ The following parameters configure the append-optimized tables feature of Wareho
 -   [gp_appendonly_compaction](guc-list.md#gp_appendonly_compaction)
 -   [gp_appendonly_compaction_threshold](guc-list.md#gp_appendonly_compaction_threshold)
 -   [validate_previous_free_tid](guc-list.md#validate_previous_free_tid)
+-   [whpg_aoco_insert_buffer_limit](guc-list.md#whpg_aoco_insert_buffer_limit)
 
 <a id="topic48"></a>
 
@@ -583,6 +588,10 @@ The parameters in this topic control the configuration of the WarehousePG cluste
 -   [gp_interconnect_transmit_timeout](guc-list.md#gp_interconnect_transmit_timeout)
 -   [gp_interconnect_type](guc-list.md#gp_interconnect_type)
 -   [gp_max_packet_size](guc-list.md#gp_max_packet_size)
+-   [whpg_interconnect_proxy_tls_ca_file](guc-list.md#whpg_interconnect_proxy_tls_ca_file)
+-   [whpg_interconnect_proxy_tls_cert_file](guc-list.md#whpg_interconnect_proxy_tls_cert_file)
+-   [whpg_interconnect_proxy_tls_enable](guc-list.md#whpg_interconnect_proxy_tls_enable)
+-   [whpg_interconnect_proxy_tls_key_file](guc-list.md#whpg_interconnect_proxy_tls_key_file)
 
 > **Note** WarehousePG supports only the UDPIFC (default) and TCP interconnect types.
 

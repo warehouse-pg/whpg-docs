@@ -11,6 +11,10 @@ An upgrade involves stopping the WHPG cluster, updating the software binaries ac
 Starting from WarehousePG 7.4, the installation directory has been consolidated to `/usr/edb/whpg7`. For backward compatibility, the system automatically maintains a symbolic link at `/usr/local/greenplum-db` and `/usr/local/greenplum-db-clients`.
 :::
 
+::: warning Important
+You can't swap the binaries back after you upgrade to WarehousePG 7.7.0. The fix for CVE-2026-6460 changes what the system catalog holds, and earlier binaries don't recognize the new catalog data. Keeping a saved copy of the old binaries doesn't give you a way back, so make sure you have a full backup or an infrastructure snapshot before you start. See the [7.7.0 release notes](../release_notes/7.7.0_rel_notes.md#upgrade-considerations).
+:::
+
 In this guide:
 
 -   `7.origin` refers to your current version.
@@ -133,6 +137,10 @@ Perform the following steps as the `gpadmin` user. When upgrading from a version
 
 ::: info Note
 Before you upgrade, review the Upgrade considerations section of the [release notes](../release_notes/index.md) for each version between `7.origin` and `7.target`. Some releases change behavior or need follow-up steps, such as running SQL statements in each database after the upgrade.
+:::
+
+::: info Note
+If `7.origin` is earlier than 7.5, install `python3.11`, `python3.11-psycopg2`, and `python3.11-pyyaml` on every host before you upgrade, because PL/Python moves to Python 3.11 in 7.5.0 and the upgrade fails without it. On clusters that can reach a package repository, the package manager installs these packages automatically. On air-gapped clusters, install them manually. See the [7.5.0 release notes](../release_notes/7.5.0_rel_notes.md#upgrade-considerations).
 :::
 
 1.  On the coordinator, back up old WHPG binaries:
