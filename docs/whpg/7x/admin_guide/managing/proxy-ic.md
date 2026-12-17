@@ -11,7 +11,7 @@ In general, when running a query, a QD (query dispatcher) on the WarehousePG coo
 
 By default, connections between the QD on the coordinator and QEs on segment instances and between QEs on different segment instances require a separate network port. You can configure a WarehousePG cluster to use proxies when WarehousePG communicates between the QD and QEs and between QEs on different segment instances. The interconnect proxies require only one network connection for WarehousePG internal communication between two segment instances, so it consumes fewer connections and ports than `TCP` mode, and has better performance than `UDPIFC` mode in a high-latency network.
 
-To enable interconnect proxies for the WarehousePG cluster, set these system configuration parameters.
+To enable interconnect proxies for the WarehousePG cluster, set these system configuration parameters:
 
 -   Set the parameter [gp_interconnect_proxy_addresses](../../ref_guide/config_params/guc-list.md#gp_interconnect_proxy_addresses) with one entry for the coordinator, the standby coordinator, and each segment instance. See [Setting the interconnect proxy addresses](#set_proxy_address) for the format. If you set `PROXY_PORT_BASE` in the [cluster configuration file](../../ref_guide/utility_guide/reference/gpinitsystem.md#initialization-configuration-file-format) when you initialized the cluster with `gpinitsystem`, the utility already set this parameter.
 -   Set the parameter [gp_interconnect_type](../../ref_guide/config_params/guc-list.md#gp_interconnect_type) to `proxy`.
@@ -29,7 +29,7 @@ When you run [`gpinitsystem`](../../ref_guide/utility_guide/reference/gpinitsyst
 
     If the standby coordinator runs on the coordinator host, set its proxy port with the `--standby-proxy-port` option. Without the option, `gpinitstandby` reports the port conflict and leaves the standby coordinator out of the interconnect proxies.
 
-In the following cases, no utility updates the parameter, so you must set it yourself. See [Setting the interconnect proxy addresses](#set_proxy_address).
+No utility updates the parameter in the following cases. Set it yourself as described in [Setting the interconnect proxy addresses](#set_proxy_address):
 
 -   After you run [`gpaddmirrors`](../../ref_guide/utility_guide/reference/gpaddmirrors.md).
 -   After [`gpmovemirrors`](../../ref_guide/utility_guide/reference/gpmovemirrors.md) or [`gprecoverseg -p`](../../ref_guide/utility_guide/reference/gprecoverseg.md) moves an instance to another host.
@@ -42,7 +42,7 @@ In the following cases, no utility updates the parameter, so you must set it you
 
 ## Setting up the interconnect proxies
 
-Set up the interconnect proxies in three steps. Set the [gp_interconnect_proxy_addresses](../../ref_guide/config_params/guc-list.md#gp_interconnect_proxy_addresses) parameter, test the proxies, and then set the [gp_interconnect_type](../../ref_guide/config_params/guc-list.md#gp_interconnect_type) parameter so that queries use them.
+Set up the interconnect proxies in three steps. Set the [gp_interconnect_proxy_addresses](../../ref_guide/config_params/guc-list.md#gp_interconnect_proxy_addresses) parameter, test the proxies, and then set the [gp_interconnect_type](../../ref_guide/config_params/guc-list.md#gp_interconnect_type) parameter so that queries use them:
 
 -   [Setting the interconnect proxy addresses](#set_proxy_address)
 -   [Testing the interconnect proxies](#test_proxy)
@@ -60,7 +60,7 @@ WarehousePG validates the value when you set it. Every entry must have all four 
 <db_id>:<cont_id>:<seg_address>:<port>,<db_id>:<cont_id>:<seg_address>:<port>,...
 ```
 
-Each entry describes one instance, which is the coordinator, the standby coordinator, or a segment instance, and has these fields.
+Each entry describes one instance, which is the coordinator, the standby coordinator, or a segment instance, and has these fields:
 
 -   `db_id` is the unique ID of the instance. It's the `dbid` column of the [gp_segment_configuration](../../ref_guide/system_catalogs/system_catalogs_definitions/gp_segment_configuration.md) catalog table.
 -   `cont_id` is the content ID of the instance, which is `-1` for the coordinator and standby coordinator. It's the `content` column of the [gp_segment_configuration](../../ref_guide/system_catalogs/system_catalogs_definitions/gp_segment_configuration.md) catalog table.
