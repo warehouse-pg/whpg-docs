@@ -1452,7 +1452,7 @@ This `gpconfig` command sets the value for `gp_interconnect_proxy_addresses`. Th
 gpconfig -c gp_interconnect_proxy_addresses -v "1:-1:192.168.180.50:35432,2:0:192.168.180.54:35000"
 ```
 
-For an example of setting `gp_interconnect_proxy_addresses`, see [Configuring Proxies for the WarehousePG Interconnect](../../admin_guide/managing/proxy-ic.md).
+For an example of setting `gp_interconnect_proxy_addresses`, see [Configuring proxies for the WarehousePG interconnect](../../admin_guide/managing/proxy-ic.md).
 
 | Value Range                           | Default | Set Classifications   |
 | ------------------------------------- | ------- | --------------------- |
@@ -1508,7 +1508,7 @@ UDPIFC (the default) specifies using UDP with flow control for interconnect traf
 
 With TCP as the interconnect protocol, WarehousePG has an upper limit of 1000 segment instances - less than that if the query workload involves complex, multi-slice queries.
 
-The `PROXY` value specifies using the TCP protocol, and when running queries, using a proxy for WarehousePG interconnect communication between the coordinator instance and segment instances and between two segment instances. When this parameter is set to `PROXY`, you must specify the proxy ports for the coordinator and segment instances with the server configuration parameter [gp_interconnect_proxy_addresses](#gp_interconnect_proxy_addresses). For information about configuring and using proxies with the WarehousePG interconnect, see [Configuring Proxies for the WarehousePG Interconnect](../../admin_guide/managing/proxy-ic.md).
+The `PROXY` value specifies using the TCP protocol, and when running queries, using a proxy for WarehousePG interconnect communication between the coordinator instance and segment instances and between two segment instances. When this parameter is set to `PROXY`, you must specify the proxy ports for the coordinator and segment instances with the server configuration parameter [gp_interconnect_proxy_addresses](#gp_interconnect_proxy_addresses). For information about configuring and using proxies with the WarehousePG interconnect, see [Configuring proxies for the WarehousePG interconnect](../../admin_guide/managing/proxy-ic.md).
 
 | Value Range        | Default | Set Classifications    |
 | ------------------ | ------- | ---------------------- |
@@ -4330,13 +4330,13 @@ The value of [wal_sender_timeout](#replication_timeout) controls the time that t
 
 ## whpg_aoco_insert_buffer_limit
 
-Limits the memory that a command uses for the column buffers of the partitions it inserts into in a partitioned `ao_column` table. Writing to a partition takes a few blocks of buffer for each column of the table. When a command writes to more partitions than fit within the limit, WarehousePG flushes and releases the buffers of the partitions that were written to least recently. Each time the command writes to a partition whose buffers it has released, it raises the limit for the rest of the command, so the limit works best when the rows arrive grouped by partition.
+Limits the memory that a command uses for column buffers when it inserts into a partitioned `ao_column` table. Each partition that the command writes to needs a few buffer blocks for every column. When the command writes to more partitions than fit within the limit, WarehousePG flushes and releases the buffers of the partitions that were written to least recently.
 
-When the table statistics show that a load spreads over more partitions than the limit allows, the Postgres-based planner and ORCA also sort the rows by partition key before the insert, which groups the rows by partition. The sort keeps the rows of a partition in the order in which they were read. Only the first partitioning level counts: the sub-partitions of one partition share its buffers.
+When the table statistics show that a load spreads over more partitions than the limit allows, the Postgres-based planner and ORCA sort the rows by the first-level partition key before the insert. The rows of a partition then arrive together, so the command doesn't have to release and allocate their buffers repeatedly.
 
-The buffers that a command allocates, including those of columns that only receive `NULL` values, are also kept below half of [`gp_vmem_protect_limit`](guc-list.md#gp_vmem_protect_limit), so that a load into a table with many partitions and columns doesn't run the segment out of memory. A value of `0` turns off both limits and the sort.
+The command also keeps its buffers below half of [`gp_vmem_protect_limit`](guc-list.md#gp_vmem_protect_limit), so that a load into a table with many partitions and columns doesn't run the segment out of memory. A value of `0` turns off both limits and the sort.
 
-If you specify this value without units, it is taken as kilobytes.
+If you specify this value without units, it's taken as kilobytes.
 
 | Value Range                              | Default | Set Classifications          |
 | ---------------------------------------- | ------- | ---------------------------- |
@@ -4427,7 +4427,7 @@ Enables the window top-N optimization. When an outer query keeps only the rows w
 
 The path of a PEM file with the certificate authority (CA) certificates that the interconnect proxies use to verify each other. An empty value, the default, turns verification off.
 
-When this parameter is set, both ends of every connection between two proxies require a certificate that was issued by one of these CAs, and a proxy that cannot present one is refused. The parameter requires [whpg_interconnect_proxy_tls_cert_file](#whpg_interconnect_proxy_tls_cert_file) and [whpg_interconnect_proxy_tls_key_file](#whpg_interconnect_proxy_tls_key_file). It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the Proxy Connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
+When this parameter is set, both ends of every connection between two proxies require a certificate that was issued by one of these CAs, and a proxy that can't present one is refused. The parameter requires [whpg_interconnect_proxy_tls_cert_file](#whpg_interconnect_proxy_tls_cert_file) and [whpg_interconnect_proxy_tls_key_file](#whpg_interconnect_proxy_tls_key_file). It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the proxy connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
 
 | Value Range | Default | Set Classifications   |
 | ----------- | ------- | --------------------- |
@@ -4444,7 +4444,7 @@ When this parameter is set, both ends of every connection between two proxies re
 
 The path of a PEM file with the certificate that an interconnect proxy presents to the other proxies. The file may contain the intermediate CA certificates after the certificate itself. An empty value, the default, makes each proxy generate a self-signed certificate when it starts.
 
-This parameter and [whpg_interconnect_proxy_tls_key_file](#whpg_interconnect_proxy_tls_key_file) must be set together. It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the Proxy Connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
+This parameter and [whpg_interconnect_proxy_tls_key_file](#whpg_interconnect_proxy_tls_key_file) must be set together. It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the proxy connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
 
 | Value Range | Default | Set Classifications   |
 | ----------- | ------- | --------------------- |
@@ -4459,9 +4459,9 @@ This parameter and [whpg_interconnect_proxy_tls_key_file](#whpg_interconnect_pro
 
 ## whpg_interconnect_proxy_tls_enable
 
-Specifies whether the connections between the interconnect proxies are encrypted with TLS 1.3. The connection between a query process and the proxy of its own instance is local to the host and is not encrypted.
+Specifies whether the connections between the interconnect proxies are encrypted with TLS 1.3. The connection between a query process and the proxy of its own instance is local to the host and isn't encrypted.
 
-The parameter must have the same value on the coordinator, the standby coordinator and every segment instance: a proxy that uses TLS and one that does not cannot connect to each other. Change it with `gpconfig` and restart the cluster. It has an effect only when interconnect proxies are configured with [gp_interconnect_proxy_addresses](#gp_interconnect_proxy_addresses). See [Encrypting the Proxy Connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
+The parameter must have the same value on the coordinator, the standby coordinator and every segment instance: a proxy that uses TLS and one that doesn't can't connect to each other. Change it with `gpconfig` and restart the cluster. It has an effect only when interconnect proxies are configured with [gp_interconnect_proxy_addresses](#gp_interconnect_proxy_addresses). See [Encrypting the proxy connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
 
 | Value Range | Default | Set Classifications     |
 | ----------- | ------- | ----------------------- |
@@ -4476,9 +4476,9 @@ The parameter must have the same value on the coordinator, the standby coordinat
 
 ## whpg_interconnect_proxy_tls_key_file
 
-The path of a PEM file with the private key of the certificate in [whpg_interconnect_proxy_tls_cert_file](#whpg_interconnect_proxy_tls_cert_file). The file must not be readable by the group or by other users, and the key must not be protected by a passphrase.
+The path of a PEM file with the private key of the certificate in [whpg_interconnect_proxy_tls_cert_file](#whpg_interconnect_proxy_tls_cert_file). The file mustn't be readable by the group or by other users, and the key mustn't be protected by a passphrase.
 
-This parameter and `whpg_interconnect_proxy_tls_cert_file` must be set together. It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the Proxy Connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
+This parameter and `whpg_interconnect_proxy_tls_cert_file` must be set together. It has an effect only when [whpg_interconnect_proxy_tls_enable](#whpg_interconnect_proxy_tls_enable) is `on`. The file is read again each time the configuration is reloaded. See [Encrypting the proxy connections with TLS](../../admin_guide/managing/proxy-ic.md#proxy_tls).
 
 | Value Range | Default | Set Classifications   |
 | ----------- | ------- | --------------------- |

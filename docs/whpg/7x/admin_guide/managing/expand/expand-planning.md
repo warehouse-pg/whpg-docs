@@ -102,7 +102,7 @@ These utilities cannot be run while `gpexpand` is performing segment initializat
 
 If you set [`gp_interconnect_proxy_addresses`](../../../ref_guide/config_params/guc-list.md#gp_interconnect_proxy_addresses), `gpexpand` adds an entry for each new segment instance before it creates the segments. You don't need to deactivate the [interconnect proxies](../proxy-ic.md) for the expansion.
 
-`gpexpand` stops with an error if a derived proxy port is already in use on the host, or if the existing entries don't follow the pattern that `gpinitsystem` writes. In that case, use [`gpconfig`](../../../ref_guide/utility_guide/reference/gpconfig.md) to set the parameter to a list that includes a proxy port for the coordinator, the standby coordinator, and every primary and mirror segment instance, including the new ones, and then rerun `gpexpand`. For the format of the value, see [Configuring Proxies for the WarehousePG Interconnect](../proxy-ic.md).
+`gpexpand` stops with an error if a derived proxy port is already in use on the host, or if the existing entries don't follow the pattern that `gpinitsystem` writes. In that case, use [`gpconfig`](../../../ref_guide/utility_guide/reference/gpconfig.md) to set the parameter to a list that includes a proxy port for the coordinator, the standby coordinator, and every primary and mirror segment instance, including the new ones, and then rerun `gpexpand`. For the format of the value, see [Configuring proxies for the WarehousePG interconnect](../proxy-ic.md).
 
 <a id="topic7"></a>
 
