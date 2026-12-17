@@ -41,7 +41,7 @@ Each box in the diagram is one compressed block of a column:
 -   Dashed gray: a block that holds no matching row. The staged scan skips it.
 -   White dot: a row that matches `customer_id = 4242`. The diagram has three.
 
-On a 100-million-row `sales` table, the query runs about 8 times faster with a staged scan than with an ordinary scan.
+On a 100-million-row `sales` table, the query runs about 8 times faster with a staged scan than with an ordinary scan, taking 115 ms instead of 896 ms. The measurement used one 16-vCPU container with 8 segments, a warm cache, and ORCA. The speedup you get depends on your data, the selectivity of the filter, and your hardware.
 
 ### Comparing a staged scan with indexes
 
@@ -66,9 +66,13 @@ ORCA and the Postgres-based planner apply a staged scan to a query when all of t
 
 Outdated statistics can cause the optimizer to misjudge how many rows match, so run [`ANALYZE`](../../best_practices/maintenance/analyze.md) after significant changes to the table.
 
-A staged scan isn't applied when the condition calls a volatile function, uses a subquery that runs for each row, references a system column or the whole row, or compares with a query parameter, as in a prepared statement's generic plan. For a partitioned table, ORCA decides once for the whole table, while the Postgres-based planner decides for each partition.
+A staged scan isn't applied when the condition calls a volatile function, uses a subquery that runs for each row, references a system column or the whole row, or compares with a query parameter, as in a prepared statement's generic plan. For a partitioned table, ORCA decides once for the whole table, while the Postgres-based planner decides for each partition. With ORCA, a staged scan applies only if you declared the partitioned table as AOCO. Partitions that use another table type, such as heap, get an ordinary scan.
 
-When the `WHERE` condition uses several columns, the scan reads them in stages. With `AND`, it reads one column at a time, in the order that the optimizer chooses, and reads each further column only for the rows that still match. When the condition is an `OR` across columns, it reads those columns together, because a row that fails the condition on one column can still match on another. When an `OR` is combined with `AND`, as in `WHERE a = 1 AND (b = 2 OR c = 3)`, the scan reads the columns of the `OR` only for the rows that aren't settled yet. A row that matches `b = 2` doesn't need column `c`.
+When the `WHERE` condition uses several columns, the scan reads them in stages:
+
+-   **`AND`.** The scan reads one column at a time, in the order that the optimizer chooses, and reads each further column only for the rows that still match.
+-   **`OR`.** The scan reads the columns together, because a row that fails the condition on one column can still match on another.
+-   **`OR` inside `AND`.** For a condition such as `WHERE a = 1 AND (b = 2 OR c = 3)`, the scan reads the columns of the `OR` only for the rows that aren't settled yet. A row that matches `b = 2` doesn't need column `c`.
 
 The performance gain is the largest when:
 
@@ -76,7 +80,7 @@ The performance gain is the largest when:
 -   The matching rows are stored close together, for example the rows of a date range in a table that was loaded in date order.
 -   The query selects many columns, or columns that hold a lot of data. For example, a query that selects one column runs about 5.5 times faster with a staged scan than with an ordinary scan, and a query that selects ten columns runs about 11 times faster.
 
-If the matching rows are found in nearly every block, a staged scan has no blocks to skip. In that case, the scan switches to an ordinary scan while the query runs.
+If the condition matches too many rows, or the matching rows are found in nearly every block, a staged scan has little to skip. In that case, the scan switches to an ordinary scan for that segment file while the query runs, so the staged scan doesn't make the query slower.
 
 ### Adding a block directory
 
@@ -96,7 +100,7 @@ Without a block directory, the scan goes through the blocks of the column one af
 
 The scan uses the block directory when the next matching row is far from the current block. When the matching rows are close together, the scan steps over the blocks in between as it does without a block directory. When the data has to be read from disk, using the directory also avoids reading the skipped blocks.
 
-We recommend adding a block directory to AOCO tables that you query with selective conditions. Use the [`blockdirectory`](../../ref_guide/sql_commands/CREATE_TABLE.md#blockdirectory) storage option on a new or existing table, or set [`gp_default_storage_options`](../../ref_guide/config_params/guc-list.md#gp_default_storage_options) to add one to every append-optimized table created afterwards:
+We recommend adding a block directory to AOCO tables that you query with selective conditions. In a measurement on a 100-million-row table, a block directory made the staged scan 22% to 46% faster for three of four queries, and 1% to 14% faster for the fourth. Use the [`blockdirectory`](../../ref_guide/sql_commands/CREATE_TABLE.md#blockdirectory) storage option on a new or existing table, or set [`gp_default_storage_options`](../../ref_guide/config_params/guc-list.md#gp_default_storage_options) to add one to every append-optimized table created afterwards:
 
 ```sql
 -- a new table
@@ -113,16 +117,17 @@ SET gp_default_storage_options = 'blockdirectory=true';
 Adding a block directory has the following effects:
 
 -   `ALTER TABLE ... SET (blockdirectory = true)` reads the table once and holds an `ACCESS EXCLUSIVE` lock on it while it runs. It doesn't rewrite the table.
--   `INSERT`, `COPY`, and `VACUUM` update the block directory, so they take longer on a table that has one.
+-   `INSERT`, `COPY`, and `VACUUM` update the block directory, so they take longer on a table that has one. In a measurement, loading 100 million rows took 10.1 to 10.6 seconds with a block directory and 7.5 to 7.7 seconds without one.
 -   Setting the `blockdirectory` option back to `false` doesn't remove an existing block directory.
 
 ### Identifying a staged scan in the query plan
 
-To verify that a query uses a staged scan, look at its plan. `EXPLAIN` shows a `Staged Seq Scan` node, or a `Dynamic Staged Seq Scan` node for a partitioned table, in place of the `Seq Scan` node. `EXPLAIN ANALYZE` also reports how much of the table the scan skipped:
+To verify that a query uses a staged scan, look at its plan. `EXPLAIN` shows a `Staged Seq Scan` node in place of the `Seq Scan` node. For a partitioned table, ORCA shows a `Dynamic Staged Seq Scan` node, and the Postgres-based planner shows a `Staged Seq Scan` node for each partition that gets a staged scan. `EXPLAIN ANALYZE` also reports how much of the table the scan skipped:
 
 ```text
 ->  Staged Seq Scan on sales
       Filter: (customer_id = 4242)
+      Rows Removed by Filter: 12502932
       Stages: customer_id
       Stage Survivors: 57 of 100000000 rows
       Stage Blocks: 171 decompressed, 108273 skipped
@@ -130,8 +135,9 @@ To verify that a query uses a staged scan, look at its plan. `EXPLAIN` shows a `
 
 The lines under the node report the following:
 
+-   `Rows Removed by Filter`: the number of rows that the filter removed. Like the actual row count, it describes one segment, while the `Stage` lines are totals over all segments.
 -   `Stages`: the filter columns, in the order the scan reads them. Columns in parentheses are read together, for example for an `OR`.
--   `Stage Survivors`: the number of rows that passed the condition on the first column, out of the rows read.
+-   `Stage Survivors`: the number of rows that passed the condition on the first entry of `Stages`, out of the rows read. The first entry can be several columns read together. Segment files that switched to an ordinary scan aren't counted.
 -   `Stage Blocks`: the number of blocks of the other columns that were decompressed and the number that were skipped.
 -   `Stage Fallback`: shown only when the scan read some segment files with an ordinary scan instead, for example because too many rows matched. It reports how many segment files were read that way.
 
@@ -200,9 +206,9 @@ FROM (SELECT region, product_id, amount,
 WHERE rk <= 3;
 ```
 
-Without window top-N, WarehousePG sends every row of `sales` to the segment that owns its `region`, sorts all of them, and ranks all of them, and only then keeps 3 rows per region. With window top-N, each segment first drops the rows that can't be in the top 3, and only the remaining rows are redistributed, sorted, and ranked. On a large input, a sort that would spill to disk runs in memory.
+Without window top-N, WarehousePG sends every row of `sales` to the segment that owns its `region`, sorts all of them, and ranks all of them, and only then keeps 3 rows per region. With window top-N, each segment first drops the rows that can't be in the top 3, and only the remaining rows are redistributed, sorted, and ranked. For example, a query derived from the [TPC-DS](https://www.tpc.org/TPC_Documents_Current_Versions/pdf/TPC-DS_v4.0.0.pdf) benchmark ranks products within each category and keeps the top 100. On a 10 TB data set, the sort of its window function spilled 372 GiB to disk without window top-N. With window top-N, the sort runs in memory.
 
-For example, a query that ranks products within each category and keeps the top 100 runs about 3.7 times faster with window top-N than without it.
+With window top-N, the example query runs 3.8 times faster with ORCA and 2.9 times faster with the Postgres-based planner on a 1 TB data set, and 3.7 times faster with ORCA on a 10 TB data set. With ORCA on a 1 TB data set, the example query alone makes a run of 99 decision-support queries 15.9% faster.
 
 ### Using window top-N
 
@@ -211,12 +217,14 @@ Window top-N is on by default and applies to existing queries without requiring 
 ORCA and the Postgres-based planner use window top-N for a query when it costs less than the alternative and all of the following are true:
 
 -   The [window function](../../ref_guide/function-summary.md#window-functions) is `row_number()`, `rank()`, or `dense_rank()`, and it is computed in a subquery or a view.
--   The query that reads the subquery or view filters the result of the window function with `<`, `<=`, or `=` against a constant, for example `rk <= 10` or `rk = 1`. With the Postgres-based planner, the constant can also be a parameter of a [prepared statement](../../ref_guide/sql_commands/PREPARE.md).
+-   The query that reads the subquery or view filters the result of the window function with `<`, `<=`, or `=` against a constant of any integer type, for example `rk < 10`, `rk <= 10`, `10 >= rk`, or `rk = 1`. With the Postgres-based planner, the constant can also be a parameter of a [prepared statement](../../ref_guide/sql_commands/PREPARE.md).
 -   The subquery has no `LIMIT`, `OFFSET`, `DISTINCT ON`, or set-returning function in its select list.
 -   If the query has several windows with different `OVER` clauses, only the window evaluated last gets the early filter.
--   Any other window function that uses the same `OVER` clause needs only the current row and the rows before it. A running total such as `sum(...) OVER (PARTITION BY ... ORDER BY ...)` qualifies, but with `row_number()` the running total needs a `ROWS` frame. `lead()`, `ntile()`, `percent_rank()`, `cume_dist()`, and `last_value()` don't qualify.
+-   Any other window function that uses the same `OVER` clause needs only the current row and the rows before it. A running total such as `sum(...) OVER (PARTITION BY ... ORDER BY ...)` qualifies, but with `row_number()` the running total needs a `ROWS` frame. A frame that ends after the current row, such as `UNBOUNDED FOLLOWING`, prevents window top-N. `lead()`, `ntile()`, `percent_rank()`, `cume_dist()`, and `last_value()` don't qualify.
 
-`PARTITION BY` is optional. Filters such as `rk > 3` and `rk >= 3`, and filters on other window functions, aren't optimized, because a row can't be ruled out early.
+`PARTITION BY` is optional. Rows that tie at the N-th place are kept for `rank()` and `dense_rank()`. Window top-N never changes the results of a query.
+
+Filters such as `rk > 3` and `rk >= 3`, and filters on other window functions, aren't optimized, because a row can't be ruled out early.
 
 Outdated statistics can cause the optimizer to misjudge how many rows the early filter keeps, so run [`ANALYZE`](../../best_practices/maintenance/analyze.md) after significant changes to the table.
 
@@ -238,7 +246,7 @@ To verify that a query uses window top-N, look at its plan. `EXPLAIN` shows the 
             ->  Seq Scan on sales
 ```
 
-The Postgres-based planner can also apply the early filter with a `Sort`, a `WindowAgg`, and a filter below the Motion, and it chooses between the two forms by cost. It can't use the `WindowTopN` node for a `rank()` without `ORDER BY`, for a partitioning column whose type has no hash support, or when the kept rows are estimated not to fit in memory. In those cases it uses the `Sort` form, which saves less.
+The Postgres-based planner can also apply the early filter with a `Sort`, a `WindowAgg`, and a filter below the Motion, and it chooses between the two forms by cost. It can't use the `WindowTopN` node for a `rank()` or `dense_rank()` without `ORDER BY`, for a partitioning column whose type has no hash support, or when the kept rows are estimated not to fit in memory. In those cases it uses the `Sort` form, which saves less.
 
 If a query that you expect to benefit shows neither form, check that it meets the conditions in [Using window top-N](#using-window-top-n).
 
