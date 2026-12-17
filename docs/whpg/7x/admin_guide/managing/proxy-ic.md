@@ -25,7 +25,7 @@ Only `gpinitsystem`, `gpexpand`, and `gpinitstandby` maintain `gp_interconnect_p
 -   Whenever the port of an instance changes.
 -   After you run `gpactivatestandby`. The entry of the old coordinator stays in the value, so remove it.
 
-Set the parameter with `gpconfig -c` and reload with `gpstop -u`. Don't use `ALTER SYSTEM`: a value in `postgresql.auto.conf` overrides the one that the utilities write, and `gpexpand` and `gpinitstandby` stop when they find the parameter set that way.
+Set the parameter with `gpconfig -c` and reload with `gpstop -u`. Don't use `ALTER SYSTEM`, because a value in `postgresql.auto.conf` overrides the one that the utilities write, and `gpexpand` and `gpinitstandby` stop when they find the parameter set that way.
 
 **Parent topic:** [Managing a WarehousePG cluster](index.md)
 

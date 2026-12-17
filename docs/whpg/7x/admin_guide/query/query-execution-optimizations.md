@@ -1,84 +1,196 @@
 ---
-title: Query Execution Optimizations
-description: How Staged Scan, runtime filters, and the window top-N optimization speed up analytic queries in WarehousePG 7.7 and later, and how to recognize and control them.
-
+title: Optimizing queries
+description: How to use staged scan, runtime filters, and window top-N to reduce the run time of selective scans, joins, and queries that return the top rows of each group.
+deepToC: true
 ---
 
-Starting with WarehousePG 7.7.0, the query planner and executor include three optimizations that reduce the amount of data a query reads, moves, and sorts. All three are on by default, both the Postgres-based planner and GPORCA choose them by cost, and none of them changes query results.
+Reduce the data that analytic queries read, move, and sort by using these optimizations, which are on by default and available with both ORCA and the Postgres-based planner:
 
-| Optimization | What it saves | Configuration parameter |
-| ------------ | ------------- | ----------------------- |
-| [Staged Scan](#staged-scan) | Decompressing columns of append-optimized column-oriented (AOCO) tables for rows that a filter rejects | [`whpg_enable_staged_scan`](../../ref_guide/config_params/guc-list.md#whpg_enable_staged_scan) |
-| [Runtime filters](#runtime-filters) | Reading and processing probe-side rows of a hash join that have no match | [`whpg_enable_runtime_filter`](../../ref_guide/config_params/guc-list.md#whpg_enable_runtime_filter), [`whpg_runtime_filter_max_size`](../../ref_guide/config_params/guc-list.md#whpg_runtime_filter_max_size) |
-| [Window top-N](#window-top-n) | Redistributing, sorting, and ranking rows that can't be in the top N of their group | [`whpg_enable_window_topn`](../../ref_guide/config_params/guc-list.md#whpg_enable_window_topn) |
+-   Use [staged scan](#staged-scan) to decompress only the blocks of an append-optimized column-oriented (AOCO) table that hold the rows a selective filter keeps.
+-   Use [runtime filters](#runtime-filters) to stop a hash join from processing rows of its larger input that have no match in its smaller input.
+-   Use [window top-N](#window-top-n) to stop a query from redistributing and sorting rows that can't be in the top N of their group.
 
-Because these optimizations change query plans, `EXPLAIN` output for the same query differs from earlier releases. To compare performance or get the earlier plans back, set the parameter for the optimization to `off`. You can set each parameter for a session, a role, a database, or the whole cluster:
+::: info Version availability
+
+Staged scan, runtime filters, and window top-N are available starting with WarehousePG 7.7.0.
+:::
+
+## Staged scan
+
+Reduce the amount of data that selective queries decompress from AOCO tables, without creating an index, by using a staged scan.
+
+Without a staged scan, a scan of an AOCO table decompresses every column the query reads for every row, and only then applies the `WHERE` condition. When the condition keeps only a small part of the rows, most of the decompressed data is discarded. A staged scan reads the filter column first, finds the matching rows, and then decompresses the other columns only in the blocks that hold those rows.
+
+For example, a query that filters on `customer_id` and reads `quantity`, `amount`, and `note` matches only a few rows:
 
 ```sql
-SET whpg_enable_staged_scan = off;
-SET whpg_enable_runtime_filter = off;
-SET whpg_enable_window_topn = off;
+SELECT count(1), sum(quantity), sum(amount), max(note)
+FROM sales
+WHERE customer_id = 4242;
 ```
 
-## Staged Scan
+The diagram compares how an ordinary scan and a staged scan read the table:
 
-A regular scan of an AOCO table reads and decompresses every column that the query needs for every row in a block. When a predicate is selective, most of that work is wasted on rows that the predicate then rejects.
+![A staged scan reads the filter column in full, then decompresses only the blocks of the other columns that hold matching rows](../../images/staged_scan_how.png)
 
-A Staged Scan splits the work into two phases:
+Each box in the diagram is one compressed block of a column:
 
-1.  The scan reads only the columns that the filter uses, and records the rows that pass.
-2.  The scan decompresses the remaining columns only in the blocks that hold those rows.
+-   Red: a block that the ordinary scan decompresses. It decompresses every block of every column.
+-   Orange: a block of the filter column. The staged scan reads this column first, in full, and records which rows match.
+-   Blue: a block of another column that holds a matching row. The staged scan decompresses only these blocks.
+-   Dashed gray: a block that holds no matching row. The staged scan skips it.
+-   White dot: a row that matches `customer_id = 4242`. The diagram has three.
 
-The benefit grows with the number of columns that the query returns, the cost of decompressing them, and the selectivity of the filter. The optimizer decides by cost whether to use a Staged Scan, so a query whose filter keeps most of its rows is planned and run as before.
+On a 100-million-row `sales` table, the query runs about 8 times faster with a staged scan than with an ordinary scan.
 
-In a test, a query of the form `SELECT count(*), sum(amount), max(note) FROM t WHERE customer = 4242` on a 30-million-row AOCO table with zstd compression, run on a cluster with three primary segments from a warm cache, went from 598 ms to 100 ms.
+### Comparing a staged scan with indexes
 
-### Recognizing a Staged Scan in EXPLAIN
+A staged scan skips data in a similar way to an [index](../ddl/ddl-index/index.md). Once it has identified the matching rows in the filter column, it decompresses only the blocks of the other columns that contain those rows and skips the remaining blocks. Compared with indexes, a staged scan:
 
-`EXPLAIN` shows the scan as a `Staged Seq Scan` node, or a `Dynamic Staged Seq Scan` node for a partitioned table, with a `Stages:` line. `EXPLAIN ANALYZE` adds these counts:
+-   Isn't tied to columns chosen in advance. It applies to a selective condition on any column or on several columns, including ad hoc filters.
+-   Doesn't require a separate structure, so it needs no additional storage and adds no overhead to data loads.
+-   Remains small when you [add a block directory](#adding-a-block-directory). For example, on a 100-million-row table, an index on one integer column can take 2,126 MB, which is 62% of the size of the table, while a block directory takes 8 MB.
 
--   `Stage Survivors` is the number of rows that passed the filter in the first phase.
--   `Stage Blocks` is the number of blocks for which the scan decompressed the remaining columns.
--   `Stage Fallback` appears when the scan read segment files in the ordinary way instead of in stages.
+An index remains the better choice for a lookup of a single key that requires a response in a few milliseconds. A staged scan is suited to other selective queries, and both can be used together.
 
-### Controlling Staged Scan
+### Using staged scan
 
-Set [`whpg_enable_staged_scan`](../../ref_guide/config_params/guc-list.md#whpg_enable_staged_scan) to `off` to prevent the optimizer from choosing a Staged Scan.
+Staged scan is enabled by default and applies to existing AOCO tables without requiring any changes. It doesn't alter how the data is stored and doesn't use an index. To further improve performance, you can [add a block directory](#adding-a-block-directory) to the table. To turn off staged scans, set [`whpg_enable_staged_scan`](../../ref_guide/config_params/guc-list.md#whpg_enable_staged_scan) to `off`.
+
+ORCA and the Postgres-based planner apply a staged scan to a query when all of the following are true:
+
+-   The query reads an AOCO table, for example one created with [`USING ao_column`](../../ref_guide/sql_commands/CREATE_TABLE.md#using-access-method).
+-   The query has a `WHERE` condition that is expected to keep less than about 10% of the rows.
+-   The [`WHERE` condition](../../ref_guide/sql_commands/SELECT.md#the-where-clause) is a comparison, a range, an `IN` list, a `LIKE` pattern, an expression over several columns, or a combination of these with `AND` or `OR`.
+-   The optimizer estimates, based on the [table statistics](../intro/about_statistics.md), that a staged scan costs less than an ordinary scan.
+
+Outdated statistics can cause the optimizer to misjudge how many rows match, so run [`ANALYZE`](../../best_practices/maintenance/analyze.md) after significant changes to the table.
+
+A staged scan isn't applied when the condition calls a volatile function, uses a subquery that runs for each row, references a system column or the whole row, or compares with a query parameter, as in a prepared statement's generic plan. For a partitioned table, ORCA decides once for the whole table, while the Postgres-based planner decides for each partition.
+
+When the `WHERE` condition uses several columns, the scan reads them in stages. With `AND`, it reads one column at a time, in the order that the optimizer chooses, and reads each further column only for the rows that still match. When the condition is an `OR` across columns, it reads those columns together, because a row that fails the condition on one column can still match on another. When an `OR` is combined with `AND`, as in `WHERE a = 1 AND (b = 2 OR c = 3)`, the scan reads the columns of the `OR` only for the rows that aren't settled yet. A row that matches `b = 2` doesn't need column `c`.
+
+The performance gain is the largest when:
+
+-   The `WHERE` condition matches only a small number of rows.
+-   The matching rows are stored close together, for example the rows of a date range in a table that was loaded in date order.
+-   The query selects many columns, or columns that hold a lot of data. For example, a query that selects one column runs about 5.5 times faster with a staged scan than with an ordinary scan, and a query that selects ten columns runs about 11 times faster.
+
+If the matching rows are found in nearly every block, a staged scan has no blocks to skip. In that case, the scan switches to an ordinary scan while the query runs.
+
+### Adding a block directory
+
+Further improve the performance of a staged scan by adding a block directory to an AOCO table. A block directory is a small auxiliary structure that maps row numbers to the locations of the blocks that hold them. A table that has an index already has a block directory. With a block directory, a staged scan can locate the blocks it needs directly, instead of reading the header of every block in between.
+
+For example, when the following query runs, the staged scan finds the rows where `customer_id = 4242` and decompresses the `note` column only in the blocks that hold those rows:
+
+```sql
+SELECT max(note) FROM sales WHERE customer_id = 4242;
+```
+
+The diagram shows how the staged scan locates those blocks without and with a block directory. The `note` column is stored in ten compressed blocks, and the matching rows are in only two of them:
+
+![Without a block directory, a staged scan steps over the blocks one after another. With a block directory, it looks up the two blocks that it needs](../../images/staged_scan_blkdir.png)
+
+Without a block directory, the scan goes through the blocks of the column one after another until it reaches the two blocks that hold matching rows, and decompresses only those two blocks. With a block directory, the scan looks up the matching rows in the directory, which lists the rows stored in each block, and reads only the two blocks that hold them.
+
+The scan uses the block directory when the next matching row is far from the current block. When the matching rows are close together, the scan steps over the blocks in between as it does without a block directory. When the data has to be read from disk, using the directory also avoids reading the skipped blocks.
+
+We recommend adding a block directory to AOCO tables that you query with selective conditions. Use the [`blockdirectory`](../../ref_guide/sql_commands/CREATE_TABLE.md#blockdirectory) storage option on a new or existing table, or set [`gp_default_storage_options`](../../ref_guide/config_params/guc-list.md#gp_default_storage_options) to add one to every append-optimized table created afterwards:
+
+```sql
+-- a new table
+CREATE TABLE sales (...) USING ao_column
+  WITH (compresstype = zstd, blockdirectory = true);
+
+-- an existing table
+ALTER TABLE sales SET (blockdirectory = true);
+
+-- every append-optimized table created afterwards
+SET gp_default_storage_options = 'blockdirectory=true';
+```
+
+Adding a block directory has the following effects:
+
+-   `ALTER TABLE ... SET (blockdirectory = true)` reads the table once and holds an `ACCESS EXCLUSIVE` lock on it while it runs. It doesn't rewrite the table.
+-   `INSERT`, `COPY`, and `VACUUM` update the block directory, so they take longer on a table that has one.
+-   Setting the `blockdirectory` option back to `false` doesn't remove an existing block directory.
+
+### Identifying a staged scan in the query plan
+
+To verify that a query uses a staged scan, look at its plan. `EXPLAIN` shows a `Staged Seq Scan` node, or a `Dynamic Staged Seq Scan` node for a partitioned table, in place of the `Seq Scan` node. `EXPLAIN ANALYZE` also reports how much of the table the scan skipped:
+
+```text
+->  Staged Seq Scan on sales
+      Filter: (customer_id = 4242)
+      Stages: customer_id
+      Stage Survivors: 57 of 100000000 rows
+      Stage Blocks: 171 decompressed, 108273 skipped
+```
+
+The lines under the node report the following:
+
+-   `Stages`: the filter columns, in the order the scan reads them. Columns in parentheses are read together, for example for an `OR`.
+-   `Stage Survivors`: the number of rows that passed the condition on the first column, out of the rows read.
+-   `Stage Blocks`: the number of blocks of the other columns that were decompressed and the number that were skipped.
+-   `Stage Fallback`: shown only when the scan read some segment files with an ordinary scan instead, for example because too many rows matched. It reports how many segment files were read that way.
+
+If a query that you expect to benefit shows a `Seq Scan` node, check that it meets the conditions in [Using staged scan](#using-staged-scan).
 
 ## Runtime filters
 
-In a hash join, the executor reads one input, the *build side*, into a hash table, and then reads the other input, the *probe side*, and looks up each row in the hash table. Rows of the probe side that have no match in the hash table are read, and often decompressed and moved, only to be thrown away by the join.
+Reduce the amount of work that a hash join does on its larger input by using runtime filters.
 
-A runtime filter avoids that work. After the hash join builds its hash table, it gives the probe-side scan a filter over the join keys. The scan then drops the rows that can't have a match as it reads them. On an AOCO table, the filter runs in the first phase of a [Staged Scan](#staged-scan), so the other columns of the dropped rows are never decompressed.
+In a [hash join](../../best_practices/tuning_queries.md#how-to-read-explain-plans), the executor builds a hash table from the smaller input and then reads the larger input, looking up each row in the hash table. Rows that have no match are read, decompressed, and looked up only to be discarded. With a runtime filter, the join gives the scan of the larger input a filter over the join keys as soon as the hash table is built, and the scan drops the rows that can't match as it reads them. On an AOCO table, the filter runs in the first phase of a [staged scan](#staged-scan), so the other columns of the dropped rows are never decompressed.
 
-In a test on TPC-DS at scale factor 30, with GPORCA on a three-segment cluster from a warm cache, 62 of the 95 timed queries got a runtime filter. The time of those queries went from 97.0 s to 73.8 s (−23.9%), and the time of all 95 queries went from 313.2 s to 280.5 s (−10.4%). Every query returned the same rows with the optimization on and off.
+For example, the join in the following query keeps only the sales of customers in one country:
 
-### When a runtime filter applies
-
-A runtime filter applies when:
-
--   The probe-side scan is a `Seq Scan` or a `Dynamic Seq Scan` that runs in the same slice as the join, with no Motion in between. This includes the partition scans under an `Append`.
--   The join key is a plain column. For a join on several columns, the filter covers one of them.
--   The join is not a left, anti, or full join. Those joins keep the probe rows that have no match, so there is nothing to filter.
-
-### Recognizing a runtime filter in EXPLAIN
-
-`EXPLAIN ANALYZE` reports the rows that a runtime filter removed under the scan, summed over all segments:
-
-```text
-Rows Removed by Runtime Filter: 5900000
+```sql
+SELECT c.city, sum(s.amount)
+FROM sales s JOIN customers c ON c.customer_id = s.customer_id
+WHERE c.country = 'ES'
+GROUP BY c.city;
 ```
 
-The count is separate from `Rows Removed by Filter`, which counts the rows removed by the query's own predicates.
+The hash join builds its hash table from the customers in `ES`, and a runtime filter lets the scan of `sales` drop the rows of all other customers.
 
-### Controlling runtime filters
+A large table joined to a smaller table with a restrictive condition is common in star-schema workloads. In a star-schema workload, queries that get a runtime filter run about 24% faster on average.
 
--   Set [`whpg_enable_runtime_filter`](../../ref_guide/config_params/guc-list.md#whpg_enable_runtime_filter) to `off` to turn runtime filters off.
--   Use [`whpg_runtime_filter_max_size`](../../ref_guide/config_params/guc-list.md#whpg_runtime_filter_max_size) to set the maximum memory for one runtime filter. The default is `4MB`; the range is 64kB to 64MB.
+### Using runtime filters
+
+Runtime filters are on by default and apply to existing tables without requiring any changes. To turn them off, set [`whpg_enable_runtime_filter`](../../ref_guide/config_params/guc-list.md#whpg_enable_runtime_filter) to `off`.
+
+ORCA and the Postgres-based planner add a runtime filter to a hash join when all of the following are true:
+
+-   The join keeps only the rows that have a match, as an inner or a semi join does. Left, full, and anti joins keep rows that have no match, so they get no filter.
+-   The scan of the larger input is a `Seq Scan` or `Dynamic Seq Scan` that runs in the same slice as the join, with no Motion in between. The scan can also be one of the partition scans under an `Append`.
+-   The join key is a plain column of that scan. For a join on several columns, the filter covers the column that is expected to remove the most rows.
+-   The optimizer estimates, based on the [table statistics](../intro/about_statistics.md), that the larger input has at least 10,000 rows per segment and that the join keeps no more than half of them.
+-   The filter that the smaller input needs fits within [`whpg_runtime_filter_max_size`](../../ref_guide/config_params/guc-list.md#whpg_runtime_filter_max_size).
+
+Outdated statistics can cause the optimizer to misjudge how many rows the join keeps, so run [`ANALYZE`](../../best_practices/maintenance/analyze.md) after significant changes to the tables. A runtime filter isn't added to plans that use parallel-aware joins or scans, or to queries that are subject to row-level security.
+
+When a runtime filter removes very few of the rows that the scan reads, the scan stops applying the filter for a while and then tests the filter again on a sample of rows.
+
+To change the maximum size of one filter, set [`whpg_runtime_filter_max_size`](../../ref_guide/config_params/guc-list.md#whpg_runtime_filter_max_size). A higher limit lets joins with more rows in the smaller input get a filter. Each filter uses memory of its own, which is at most the maximum size, for each filtered join in each segment process. This memory is in addition to the memory that the join uses under [`statement_mem`](../../ref_guide/config_params/guc-list.md#statement_mem).
+
+### Identifying a runtime filter in the query plan
+
+To verify that a join uses a runtime filter, look at its plan. `EXPLAIN` shows a `Runtime Filter` line with the join column under the scan that applies the filter. `EXPLAIN ANALYZE` also reports the rows that the filter removed, summed over all segments. The count is separate from `Rows Removed by Filter`, which counts the rows removed by the conditions of the query itself:
+
+```text
+->  Staged Seq Scan on sales s
+      Runtime Filter: customer_id
+      Rows Removed by Runtime Filter: 5900000
+```
+
+If a join that you expect to benefit has no filter, run `EXPLAIN (VERBOSE)`. A `Runtime Filter: declined` line under the join gives the reason, for example that the larger input has too few rows. If the plan shows no such line, check that [`whpg_enable_runtime_filter`](../../ref_guide/config_params/guc-list.md#whpg_enable_runtime_filter) is `on`.
 
 ## Window top-N
 
-Many analytic queries ask for the top N rows of each group: the 3 best-selling products per region, the 100 largest accounts per country, the latest 10 events per device. In SQL this is a ranking window function in a subquery, with a filter on the rank in the outer query:
+Reduce the number of rows that a query redistributes and sorts when it returns only the top N rows of each group by using window top-N.
+
+Many analytic queries ask for the top rows of each group, such as the 3 best-selling products per region or the latest 10 events per device. In SQL, such a query uses a [ranking window function](defining-queries.md#window-expressions) in a subquery, with a filter on the rank in the outer query:
 
 ```sql
 SELECT region, product_id, amount
@@ -88,127 +200,46 @@ FROM (SELECT region, product_id, amount,
 WHERE rk <= 3;
 ```
 
-Before WarehousePG 7.7.0, WarehousePG ran this query in the most expensive way. It sent every row of `sales` across the interconnect to the segment that owns its `region`, sorted all of them, and ranked all of them. Only then did the outer query throw away everything except 3 rows per region.
+Without window top-N, WarehousePG sends every row of `sales` to the segment that owns its `region`, sorts all of them, and ranks all of them, and only then keeps 3 rows per region. With window top-N, each segment first drops the rows that can't be in the top 3, and only the remaining rows are redistributed, sorted, and ranked. On a large input, a sort that would spill to disk runs in memory.
 
-WarehousePG 7.7.0 applies the `rk <= 3` filter early. Each segment first keeps only the rows that can still be in the top 3 of their region, and only those rows are redistributed, sorted, and ranked. Both GPORCA and the Postgres-based planner use the optimization.
+For example, a query that ranks products within each category and keeps the top 100 runs about 3.7 times faster with window top-N than without it.
 
-### Which queries benefit
+### Using window top-N
 
-The optimization applies when all of the following are true:
+Window top-N is on by default and applies to existing queries without requiring any changes. To turn it off, set [`whpg_enable_window_topn`](../../ref_guide/config_params/guc-list.md#whpg_enable_window_topn) to `off`.
 
--   The window function is `row_number()`, `rank()`, or `dense_rank()`.
--   The outer query filters its result with `<`, `<=`, or `=` against a constant, for example `rk <= 10`, `rk < 10`, `10 >= rk`, or `rk = 1`. The constant can be any integer type. With the Postgres-based planner it can also be a parameter of a prepared statement.
--   The window function is computed in a subquery or a view, and the filter is in the query that reads it.
--   The subquery has no `LIMIT`, `OFFSET`, or `DISTINCT ON`.
--   If the query uses several windows with different `OVER` clauses, only the window that is evaluated last gets the early filter.
--   Other window functions of the same `OVER` clause do not look past the current row. Running totals such as `sum(amount) OVER (PARTITION BY ... ORDER BY ...)` are fine with `rank()` and `dense_rank()`. With `row_number()` they need a `ROWS` frame, for example `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, because `row_number()` can split a group of tied rows. Functions such as `lead()`, `ntile()`, `percent_rank()`, `cume_dist()`, and `last_value()` prevent the optimization, as does a frame that ends after the current row.
+ORCA and the Postgres-based planner use window top-N for a query when it costs less than the alternative and all of the following are true:
 
-`PARTITION BY` is optional. Without it, each segment keeps its own top N rows before they are gathered.
+-   The [window function](../../ref_guide/function-summary.md#window-functions) is `row_number()`, `rank()`, or `dense_rank()`, and it is computed in a subquery or a view.
+-   The query that reads the subquery or view filters the result of the window function with `<`, `<=`, or `=` against a constant, for example `rk <= 10` or `rk = 1`. With the Postgres-based planner, the constant can also be a parameter of a [prepared statement](../../ref_guide/sql_commands/PREPARE.md).
+-   The subquery has no `LIMIT`, `OFFSET`, `DISTINCT ON`, or set-returning function in its select list.
+-   If the query has several windows with different `OVER` clauses, only the window evaluated last gets the early filter.
+-   Any other window function that uses the same `OVER` clause needs only the current row and the rows before it. A running total such as `sum(...) OVER (PARTITION BY ... ORDER BY ...)` qualifies, but with `row_number()` the running total needs a `ROWS` frame. `lead()`, `ntile()`, `percent_rank()`, `cume_dist()`, and `last_value()` don't qualify.
 
-The gain is largest when N is small compared with the number of rows per group, and when the window's input is large, for example the output of a join or an aggregation over a fact table.
+`PARTITION BY` is optional. Filters such as `rk > 3` and `rk >= 3`, and filters on other window functions, aren't optimized, because a row can't be ruled out early.
 
-These forms are not optimized, because a row can't be ruled out early: `rk > N`, `rk >= N`, and filters on other window functions such as `sum()` or `lag()`.
+Outdated statistics can cause the optimizer to misjudge how many rows the early filter keeps, so run [`ANALYZE`](../../best_practices/maintenance/analyze.md) after significant changes to the table.
 
-### Controlling window top-N
+The performance gain is the largest when the number of rows that the query keeps from each group is small compared with the number of rows in each group, and the input of the window is large, for example the output of a join or an aggregation over a fact table.
 
-The optimization is on by default, and the optimizer decides by cost whether to use it, so a query whose filter keeps most of its rows gets the same plan as before. Set [`whpg_enable_window_topn`](../../ref_guide/config_params/guc-list.md#whpg_enable_window_topn) to `off` to get the earlier plans back, for example to compare performance:
+Window top-N keeps the rows that it might need in memory and never spills to disk. If these rows exceed the memory that the operation can use, window top-N stops filtering and passes the rest of its input through, so the result stays correct but the savings are smaller. The optimizer doesn't choose window top-N when it estimates that the rows to keep won't fit in memory.
 
-```sql
-SET whpg_enable_window_topn = off;
-```
+### Identifying window top-N in the query plan
 
-### Recognizing window top-N in EXPLAIN
-
-The early filter appears in the plan as a `WindowTopN` node below the window's Redistribute Motion. The node shows the partitioning columns, the window order, and the filter it applies (`Top N`). The plans below come from a 3-segment test cluster, a 2-million-row table distributed by `product_id` with 20 regions, and the query above, using the Postgres-based planner.
-
-With `whpg_enable_window_topn = off`, every row is redistributed and sorted. On the busiest segment the Sort receives 800,000 rows and spills 100 MB to disk, and the filter then removes all but 24 of them:
+To verify that a query uses window top-N, look at its plan. `EXPLAIN` shows the early filter as a `WindowTopN` node below the Redistribute Motion that brings each group to one segment, or below the `Sort` of the window when no Motion is needed:
 
 ```text
- Gather Motion 3:1  (slice1; segments: 3) (actual rows=60 loops=1)
-   ->  Subquery Scan on ranked (actual rows=24 loops=1)
-         Filter: (ranked.rk <= 3)
-         Rows Removed by Filter: 799976
-         ->  WindowAgg (actual rows=800000 loops=1)
-               Partition By: sales_doc.region
-               Order By: sales_doc.amount
-               ->  Sort (actual rows=800000 loops=1)
-                     Sort Key: sales_doc.region, sales_doc.amount DESC
-                     Sort Method:  external merge  Disk: 102777kB
-                     ->  Redistribute Motion 3:3  (slice2; segments: 3) (actual rows=800000 loops=1)
-                           Hash Key: sales_doc.region
-                           ->  Seq Scan on sales_doc (actual rows=667670 loops=1)
- Optimizer: Postgres-based planner
+->  Redistribute Motion 3:3  (slice2; segments: 3)
+      Hash Key: sales.region
+      ->  WindowTopN
+            Partition By: sales.region
+            Order By: sales.amount DESC
+            Top N: rank() <= 3
+            ->  Seq Scan on sales
 ```
 
-With `whpg_enable_window_topn = on` (the default), `WindowTopN` keeps 60 of each segment's 667,670 rows, 3 per region. The Motion moves 72 rows instead of 800,000, and the Sort runs in 89 kB of memory:
+The Postgres-based planner can also apply the early filter with a `Sort`, a `WindowAgg`, and a filter below the Motion, and it chooses between the two forms by cost. It can't use the `WindowTopN` node for a `rank()` without `ORDER BY`, for a partitioning column whose type has no hash support, or when the kept rows are estimated not to fit in memory. In those cases it uses the `Sort` form, which saves less.
 
-```text
- Gather Motion 3:1  (slice1; segments: 3) (actual rows=60 loops=1)
-   ->  Subquery Scan on ranked (actual rows=24 loops=1)
-         Filter: (ranked.rk <= 3)
-         Rows Removed by Filter: 48
-         ->  WindowAgg (actual rows=72 loops=1)
-               Partition By: sales_doc.region
-               Order By: sales_doc.amount
-               ->  Sort (actual rows=72 loops=1)
-                     Sort Key: sales_doc.region, sales_doc.amount DESC
-                     Sort Method:  quicksort  Memory: 89kB
-                     ->  Redistribute Motion 3:3  (slice2; segments: 3) (actual rows=72 loops=1)
-                           Hash Key: sales_doc.region
-                           ->  WindowTopN (actual rows=60 loops=1)
-                                 Partition By: sales_doc.region
-                                 Order By: sales_doc.amount DESC
-                                 Top N: rank() <= 3
-                                 ->  Seq Scan on sales_doc (actual rows=667670 loops=1)
- Optimizer: Postgres-based planner
-```
-
-Both runs return the same 60 rows. GPORCA produces the same `WindowTopN` node, with a `Result` node in place of the `Subquery Scan`.
-
-When the table is already distributed by the `PARTITION BY` columns, the plan has no Redistribute Motion. The optimizer can still place `WindowTopN` directly below the window's Sort, which then sorts only the kept rows.
-
-In some cases the Postgres-based planner can't use the `WindowTopN` node. One example is a `rank()` or `dense_rank()` without `ORDER BY`. Another is a partitioning column whose data type has no hash support. A third is a filter that is expected to keep more rows than fit in memory. The planner then applies the early filter with existing nodes: a `Sort`, a `WindowAgg`, and a `Result` with a filter, below the Motion. This form saves less, because it still sorts each segment's rows.
-
-### Performance
-
-TPC-DS query 67 ranks products within each category and keeps the top 100 (`rk <= 100`). Its window input is the output of a `ROLLUP` over the `store_sales` fact table. The runs below used the same build, data, and settings for each pair, with only `whpg_enable_window_topn` changed. Each query ran from a cold cache, and the results were identical with the optimization on and off.
-
-| Query 67                     | Off                  | On                | Change             |
-| ---------------------------- | -------------------- | ----------------- | ------------------ |
-| 1 TB, GPORCA                 | 836 s                | 222 s             | −73%, 3.8× faster  |
-| 1 TB, Postgres-based planner | 786 s                | 275 s             | −65%, 2.9× faster  |
-| 10 TB, GPORCA                | 2,456 s (41 min)     | 665 s (11 min)    | −73%, 3.7× faster  |
-
-![Query 67 run time with window top-N off and on](../../images/window_topn_q67_time.png)
-
-The 1 TB tests ran on an AWS m7i.24xlarge instance (96 vCPU) with 24 primary segments. The 10 TB tests ran on an AWS i7i.48xlarge instance (192 vCPU) with 48 primary segments. Both used append-optimized column-oriented tables with zstd compression, `statement_mem = 512MB`, and no mirrors.
-
-#### The whole TPC-DS run
-
-Without the optimization, query 67 is one of the slowest queries of TPC-DS. At 1 TB with GPORCA it is the slowest of the 99 queries and takes 21% of the run's total time. With the Postgres-based planner at 1 TB, and with GPORCA at 10 TB, it is the second slowest and takes 14% and 15%. With the optimization its share drops to 5% to 7%, and the whole run becomes noticeably shorter. The other 98 queries take the same time either way.
-
-| All 99 TPC-DS queries        | Off                  | On                           | Change                  |
-| ---------------------------- | -------------------- | ---------------------------- | ----------------------- |
-| 1 TB, GPORCA                 | 3,917 s              | 3,296 s                      | −15.9%                  |
-| 1 TB, Postgres-based planner | 5,733 s              | 5,239 s                      | −8.6%                   |
-| 10 TB, GPORCA                | 16,133 s (4.5 h)     | 14,343 s (4.0 h), estimated  | −11.1%, 30 min shorter  |
-
-![Total run time of all 99 TPC-DS queries with window top-N off and on](../../images/window_topn_tpcds_total.png)
-
-At 1 TB, both totals were measured by running all 99 queries. The other 98 queries take the same time with the optimization on and off (−0.2% with GPORCA and +0.3% with the Postgres-based planner, within run-to-run variation), so the whole gain comes from query 67. At 10 TB, query 67 was measured by itself with the optimization on. `EXPLAIN` of all 99 queries shows that only query 67 and query 44 change plan, and query 44 takes the same time either way (99.3 s and 99.4 s). The 10 TB total with the optimization on is therefore the measured run with the optimization off, with those two queries replaced by their measured times.
-
-#### Where the time goes
-
-At 10 TB, the window's sort used to spill 372 GiB to disk. With the optimization the sort runs in memory, using about 16 MB across all segments. Most of the remaining time is spent in the `ROLLUP` below the window, which this optimization does not change.
-
-![Query 67 resource use at 10 TB with window top-N off and on](../../images/window_topn_q67_resources.png)
-
-### How window top-N works
-
-`row_number()`, `rank()`, and `dense_rank()` count how many rows sort ahead of a row within its partition. A segment holds only part of each partition, so it sees only some of the rows ahead. A row's rank on its own segment can therefore never be higher than its final rank. If a row is already outside the top N on its own segment, it is outside the top N in the result as well, and it can be dropped before the data is redistributed.
-
-`WindowTopN` applies this rule in a single pass over each segment's rows, without sorting them. It keeps a small heap of the best N rows for each partition value. The window function and the outer filter stay in the plan unchanged, so the final ranks are computed over the kept rows exactly as before. Ties are handled the same way as before: rows tied at the N-th place are kept for `rank()` and `dense_rank()`.
-
-`WindowTopN` keeps the rows it holds in memory and never spills to disk. If the kept rows don't fit in the memory given to the operator, it stops filtering. It returns the rows it holds and passes the rest of its input through unchanged, so the query still returns the correct result, only with less savings. The optimizer avoids this case: when it estimates that the kept rows won't fit in memory, it doesn't choose `WindowTopN`.
+If a query that you expect to benefit shows neither form, check that it meets the conditions in [Using window top-N](#using-window-top-n).
 
 **Parent topic:** [SQL: Querying Data](index.md)

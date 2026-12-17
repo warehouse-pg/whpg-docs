@@ -4328,9 +4328,11 @@ The value of [wal_sender_timeout](#replication_timeout) controls the time that t
 
 ## whpg_aoco_insert_buffer_limit
 
-Limits the memory that a command uses for the column buffers of the partitions it inserts into in a partitioned `ao_column` table. When the buffers exceed the limit, WarehousePG flushes and releases the buffers of the partitions that were written to least recently. A value of `0` turns the limit off.
+Limits the memory that a command uses for the column buffers of the partitions it inserts into in a partitioned `ao_column` table. Writing to a partition takes a few blocks of buffer for each column of the table. When a command writes to more partitions than fit within the limit, WarehousePG flushes and releases the buffers of the partitions that were written to least recently. Each time the command writes to a partition whose buffers it has released, it raises the limit for the rest of the command, so the limit works best when the rows arrive grouped by partition.
 
-When the table statistics show that a load spreads over more partitions than the limit allows, the Postgres-based planner and GPORCA also sort the rows by partition key before the insert.
+When the table statistics show that a load spreads over more partitions than the limit allows, the Postgres-based planner and ORCA also sort the rows by partition key before the insert, which groups the rows by partition. The sort keeps the rows of a partition in the order in which they were read. Only the first partitioning level counts: the sub-partitions of one partition share its buffers.
+
+The buffers that a command allocates, including those of columns that only receive `NULL` values, are also kept below half of [`gp_vmem_protect_limit`](guc-list.md#gp_vmem_protect_limit), so that a load into a table with many partitions and columns doesn't run the segment out of memory. A value of `0` turns off both limits and the sort.
 
 If you specify this value without units, it is taken as kilobytes.
 
@@ -4391,7 +4393,7 @@ Enables runtime filters for hash joins. After a hash join builds its hash table,
 
 ## whpg_enable_staged_scan
 
-Enables Staged Scan, a two-phase scan of append-optimized column-oriented (AOCO) tables. When a predicate is selective, the scan first reads only the filter columns, and then decompresses the other columns only in the blocks that hold the rows that passed. The Postgres-based planner and GPORCA choose a Staged Scan by cost. See [Staged Scan](../../admin_guide/query/query-execution-optimizations.md#staged-scan).
+Enables staged scan, a two-phase scan of append-optimized column-oriented (AOCO) tables. When a predicate is selective, the scan first reads only the filter columns, and then decompresses the other columns only in the blocks that hold the rows that passed. The Postgres-based planner and ORCA choose a staged scan by cost. See [staged scan](../../admin_guide/query/query-execution-optimizations.md#staged-scan).
 
 | Value Range | Default | Set Classifications          |
 | ----------- | ------- | ---------------------------- |
