@@ -16,7 +16,15 @@ To enable interconnect proxies for the WarehousePG cluster, set these system con
 -   List the proxy ports with the parameter [gp_interconnect_proxy_addresses](../../ref_guide/config_params/guc-list.md#gp_interconnect_proxy_addresses). You must specify a proxy port for the coordinator, standby coordinator, and all segment instances. `gpinitsystem` writes this parameter when the cluster configuration file sets `PROXY_PORT_BASE`, `COORDINATOR_PROXY_PORT`, `MIRROR_PROXY_PORT_BASE` (with mirrors) and `STANDBY_PROXY_PORT` (with a standby coordinator on the coordinator host).
 -   Set the parameter [gp_interconnect_type](../../ref_guide/config_params/guc-list.md#gp_interconnect_type) to `proxy`.
 
-> **Note** `gpexpand` and `gpinitstandby` keep `gp_interconnect_proxy_addresses` up to date: `gpexpand` adds an entry for every new segment instance, derived from the existing entries of the same role, and `gpinitstandby` adds or removes the standby coordinator's entry (the `--standby-proxy-port` option sets its port when the standby runs on the coordinator host). You do not need to deactivate interconnect proxies before expanding the cluster.
+Setting `gp_interconnect_proxy_addresses` starts the proxy processes of the coordinator and the primary segment instances, and they bind their ports even when `gp_interconnect_type` has another value. Queries use the proxies only when `gp_interconnect_type` is `proxy`.
+
+::: info Note
+`gpexpand` and `gpinitstandby` keep `gp_interconnect_proxy_addresses` up to date. `gpexpand` adds an entry for every new segment instance, derived from the existing entries of the same role, and `gpexpand -r` removes the entries of the segment instances that it rolls back. `gpinitstandby` adds or removes the entry of the standby coordinator and reloads the configuration. You don't need to deactivate interconnect proxies before expanding the cluster.
+:::
+
+`gpexpand` stops with an error when the existing segment instances of a role don't all keep the same offset between their data port and their proxy port, or when a derived proxy port is already used by another proxy or a postmaster on the same host. In that case, set the parameter yourself as described in [Setting the Interconnect Proxy Addresses](#set_proxy_address) and run `gpexpand` again.
+
+When the standby coordinator runs on the coordinator host, use the `--standby-proxy-port` option of `gpinitstandby` to set its proxy port. Without the option, `gpinitstandby` reports the conflict and leaves the standby coordinator out of the interconnect proxies.
 
 Only `gpinitsystem`, `gpexpand`, and `gpinitstandby` maintain `gp_interconnect_proxy_addresses`. Update it yourself, as described in [Setting the Interconnect Proxy Addresses](#set_proxy_address), in these cases:
 
@@ -43,7 +51,7 @@ This example sets up a WarehousePG cluster to use proxies for the WarehousePG in
 
 ### Setting the Interconnect Proxy Addresses
 
-If `gpinitsystem` did not write the `gp_interconnect_proxy_addresses` parameter, set it to specify the proxy ports for the coordinator and segment instances. The syntax for the value has the following format. The value is validated when it is set: every entry must have the four fields, and no dbid or host and port may be listed twice.
+If `gpinitsystem` did not write the `gp_interconnect_proxy_addresses` parameter, set it to specify the proxy ports for the coordinator and segment instances. The syntax for the value has the following format. The value is validated when it is set. Every entry must have the four fields, and no dbid or host and port may be listed twice.
 
 ```
 <db_id>:<cont_id>:<seg_address>:<port>[, ... ]
@@ -173,7 +181,11 @@ Reload the `postgresql.conf` file with the `gpstop -u` command. This command doe
 
 ## Encrypting the Proxy Connections with TLS
 
-Starting with WarehousePG 7.7.0, the connections between the interconnect proxies of different instances can be encrypted with TLS 1.3. The connection between a query process and the proxy of its own instance stays on the host and is not encrypted.
+You can encrypt the connections between the interconnect proxies of different instances with TLS 1.3. The connection between a query process and the proxy of its own instance stays on the host and isn't encrypted.
+
+::: info Version availability
+Encrypting the proxy connections with TLS is available starting with WarehousePG 7.7.0.
+:::
 
 To turn encryption on, set [whpg_interconnect_proxy_tls_enable](../../ref_guide/config_params/guc-list.md#whpg_interconnect_proxy_tls_enable) and restart the cluster.
 
@@ -211,7 +223,7 @@ To replace the CA without an interruption, reload in three steps:
 2.  Install the certificates and keys issued by the new CA.
 3.  Install a CA file that contains only the new CA certificate.
 
-If the files cannot be used after a reload, for example because the key does not match the certificate, the proxy logs the error and keeps using the previous ones. If they cannot be used when an instance starts, there are no previous ones to keep: the proxy of that instance logs the error and does not serve, and queries that use interconnect proxies on that instance fail with the reason. Correct the files and reload with `gpstop -u`.
+If the files cannot be used after a reload, for example because the key does not match the certificate, the proxy logs the error and keeps using the previous ones. If they cannot be used when an instance starts, there are no previous ones to keep. The proxy of that instance logs the error and doesn't serve, and queries that use interconnect proxies on that instance fail with the reason. Correct the files and reload with `gpstop -u`.
 
 ### Limitations
 

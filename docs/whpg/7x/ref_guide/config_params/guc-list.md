@@ -1442,7 +1442,9 @@ For the coordinator, standby coordinator, and segment instance, the first three 
 
 The value is validated when it is set: an entry with a missing field, an out-of-range dbid, content or port, a hostname that is empty, contains blanks or is longer than the host name limit of the platform, a dbid that is listed twice, or a host and port that is listed twice is rejected.
 
-> **Important** If a segment instance hostname is bound to a different IP address at runtime, you must run `gpstop -u` to re-load the `gp_interconnect_proxy_addresses` value.
+::: warning Important
+If a segment instance hostname is bound to a different IP address at runtime, you must run `gpstop -u` to re-load the `gp_interconnect_proxy_addresses` value.
+:::
 
 This `gpconfig` command sets the value for `gp_interconnect_proxy_addresses`. The WarehousePG cluster consists of a coordinator and a single segment instance.
 
