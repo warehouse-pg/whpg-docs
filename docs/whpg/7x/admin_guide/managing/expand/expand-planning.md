@@ -12,10 +12,6 @@ The topics in this section help to ensure that you are prepared to perform a sys
 -   [Planning New Segment Initialization](#planning-new-segment-initialization) provides information about planning to initialize new segment hosts with `gpexpand`.
 -   [Planning Table Redistribution](#planning-table-redistribution) provides information about planning the data redistribution after the new segment hosts have been initialized.
 
-> **Note** When the `gp_interconnect_proxy_addresses` parameter is set, `gpexpand` adds an entry for every new segment instance to it before the segments are created, deriving each proxy port from the existing entries of the same role (primary or mirror). WarehousePG interconnect proxies do not need to be deactivated for the expansion. `gpexpand` stops with an error when a derived port is already used on the host, or when the existing entries do not follow the pattern `gpinitsystem` writes; set the parameter by hand in that case and rerun `gpexpand`.
-
-For information about WarehousePG interconnect proxies, see [Configuring Proxies for the WarehousePG Interconnect](../proxy-ic.md).
-
 **Parent topic:** [Expanding a WarehousePG cluster](index.md)
 
 <a id="topic4"></a>
@@ -101,6 +97,12 @@ These utilities cannot be run while `gpexpand` is performing segment initializat
 -   `gprestore`
 
 > **Important** After you begin initializing new segments, you can no longer restore the system using backup files created for the pre-expansion system. When initialization successfully completes, the expansion is committed and cannot be rolled back.
+
+### Updating interconnect proxy addresses
+
+If you set [`gp_interconnect_proxy_addresses`](../../../ref_guide/config_params/guc-list.md#gp_interconnect_proxy_addresses), `gpexpand` adds an entry for each new segment instance before it creates the segments. You don't need to deactivate the [interconnect proxies](../proxy-ic.md) for the expansion.
+
+`gpexpand` stops with an error if a derived proxy port is already in use on the host, or if the existing entries don't follow the pattern that `gpinitsystem` writes. In that case, use [`gpconfig`](../../../ref_guide/utility_guide/reference/gpconfig.md) to set the parameter to a list that includes a proxy port for the coordinator, the standby coordinator, and every primary and mirror segment instance, including the new ones, and then rerun `gpexpand`. For the format of the value, see [Configuring Proxies for the WarehousePG Interconnect](../proxy-ic.md).
 
 <a id="topic7"></a>
 

@@ -12,7 +12,7 @@ Starting from WarehousePG 7.4, the installation directory has been consolidated 
 :::
 
 ::: warning Important
-You can't swap the binaries back after you upgrade to WarehousePG 7.7.0. The fix for CVE-2026-6460 changes what the system catalog holds, and earlier binaries don't recognize the new catalog data. Keeping a saved copy of the old binaries doesn't give you a way back, so make sure you have a full backup or an infrastructure snapshot before you start. See the [7.7.0 release notes](../release_notes/7.7.0_rel_notes.md#upgrade-considerations).
+You can't swap the binaries back after you upgrade to WarehousePG 7.7.0. The fix for [CVE-2026-6460](https://nvd.nist.gov/vuln/detail/CVE-2026-6460) changes what the system catalog holds, and earlier binaries don't recognize the new catalog data. Keeping a saved copy of the old binaries doesn't give you a way back, so make sure you have a full backup or an infrastructure snapshot before you start. See the [7.7.0 release notes](../release_notes/7.7.0_rel_notes.md#upgrade-considerations).
 :::
 
 In this guide:
